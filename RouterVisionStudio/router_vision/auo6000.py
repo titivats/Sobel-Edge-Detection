@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .machine import panel_row, route_key
+
 IMAGE_EXTENSIONS = {".bmp", ".png", ".jpg", ".jpeg"}
 PICTURE_STAMP = "%Y%m%d_%H%M%S"
 RESULT_STAMP = "%Y%m%d_%H%M%S"
@@ -33,6 +35,7 @@ class AUO6000Panel:
     product_id: str = ""
     start_at: datetime | None = None
     end_at: datetime | None = None
+    table: str = ""
 
 
 @dataclass(frozen=True)
@@ -62,38 +65,28 @@ class AUO6000Dataset:
     result_snapshot: tuple = ()
 
     @property
+    def expected_cut_points_by_route(self) -> dict[str, int]:
+        sizes = {
+            image.result_file: image.cut_point_total
+            for image in self.images
+            if image.result_file and image.cut_point == 1
+        }
+        counts: dict[str, Counter[int]] = {}
+        for panel in self.panels:
+            key = route_key(panel.product_id, panel.table)
+            votes = counts.setdefault(key, Counter())
+            if panel.result_file in sizes:
+                votes[sizes[panel.result_file]] += 1
+        return {key: _unambiguous_mode(votes) for key, votes in counts.items()}
+
+    @property
     def expected_cut_points(self) -> int:
-        # Count each inferred panel once. Counting ``cut_point_total`` on every
-        # image weights a 30-point panel 2.5x more heavily than a 12-point panel
-        # and can therefore select the wrong mode on a mixed production export.
-        starts = [
-            image for image in self.images if image.cut_point == 1 and image.cut_point_total > 0
-        ]
-        assigned = [image for image in starts if image.result_file]
-        candidates = assigned or starts
-        if not candidates:
-            return 0
-
-        product_by_result = {
-            panel.result_file: panel.product_id.strip()
-            for panel in self.panels
-            if panel.result_file
-        }
-        per_product: dict[str, Counter[int]] = {}
-        for image in candidates:
-            product = product_by_result.get(image.result_file, "")
-            per_product.setdefault(product, Counter())[image.cut_point_total] += 1
-
-        # A single path may retain more than one recipe. If those products have
-        # different normal cut counts, one global value would be unsafe and
-        # misleading; the caller must select an unambiguous product instead.
-        product_modes = {
-            _unambiguous_mode(counts) for product, counts in per_product.items() if product
-        }
-        if len(product_modes) > 1 or 0 in product_modes:
-            return 0
-
-        return _unambiguous_mode(Counter(image.cut_point_total for image in candidates))
+        modes = set(self.expected_cut_points_by_route.values())
+        if modes:
+            return modes.pop() if len(modes) == 1 else 0
+        return _unambiguous_mode(
+            Counter(image.cut_point_total for image in self.images if image.cut_point == 1)
+        )
 
     @property
     def recipe_name(self) -> str:
@@ -231,7 +224,7 @@ def _read_panels(result_dir: Path) -> list[AUO6000Panel]:
         try:
             with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
                 rows = csv.DictReader(fh)
-                row = next((item for item in rows if (item.get("SN") or "").strip()), None)
+                row = panel_row(rows, path)
         except (OSError, csv.Error):
             continue
         if not row:
@@ -248,6 +241,7 @@ def _read_panels(result_dir: Path) -> list[AUO6000Panel]:
                 product_id=(row.get("ProductId") or "").strip(),
                 start_at=_timestamp_from_csv(row.get("Start_time")),
                 end_at=_timestamp_from_csv(row.get("End_time")),
+                table=(row.get("CutedTable") or row.get("Table") or "").strip(),
             )
         )
     panels.sort(key=lambda panel: panel.start_at or panel.result_at or datetime.max)
@@ -452,8 +446,13 @@ def scan_auo6000_dataset(directory: str | Path) -> AUO6000Dataset:
     unmatched_panels = sum(1 for panel in panels if panel.result_file not in matched_results)
     if unmatched_panels:
         warnings.append(f"{unmatched_panels} panel result(s) did not receive any images.")
-    if assignments and len({len(group) for group, _panel in assignments}) > 1:
-        warnings.append("Panel image groups do not contain the same number of cut points.")
+    route_sizes: dict[str, set[int]] = {}
+    for group, panel in assignments:
+        if panel:
+            route_sizes.setdefault(route_key(panel.product_id, panel.table), set()).add(len(group))
+    for key, sizes in route_sizes.items():
+        if len(sizes) > 1:
+            warnings.append(f"Panel image groups on route {key} have different cut counts.")
 
     return AUO6000Dataset(
         root=str(root),

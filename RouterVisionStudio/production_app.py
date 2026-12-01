@@ -70,7 +70,14 @@ from router_vision.guard import ProtectedPathError, check_write_target, protecte
 from router_vision.images import read_image
 from router_vision.interlock import GateState, SimulatedConveyorLink, VisionVerdict
 from router_vision.live_source import LivePanel, LiveSource
-from router_vision.machine import Run, attach_pictures, available_days, load_runs
+from router_vision.machine import (
+    AmbiguousPanelError,
+    Run,
+    attach_pictures,
+    available_days,
+    load_runs,
+    read_run,
+)
 from router_vision.machine_reference import sha256
 from router_vision.model import (
     CropBox,
@@ -502,7 +509,7 @@ class MainWindow(QMainWindow):
         self.btn_model = QPushButton("RELOAD MODEL")
         self.btn_model.clicked.connect(self._reload_model)
         self.btn_next = QPushButton("INSPECT ONE PANEL")
-        self.btn_next.clicked.connect(self._inspect_next)
+        self.btn_next.clicked.connect(lambda: self._inspect_next())
         self.spin_interval = QDoubleSpinBox()
         self.spin_interval.setRange(0.5, 30.0)
         self.spin_interval.setValue(1.0)
@@ -1589,7 +1596,12 @@ class MainWindow(QMainWindow):
                 for run in runs:
                     if run.key and run.product_id.strip():
                         self.runs_by_key[run.key].append(run)
-        except (OSError, SourceSelectionError) as exc:
+            if (
+                use_auo_assignments
+                and result_files_signature(result_dir) != dataset.result_snapshot
+            ):
+                raise OSError("Result data changed while loading the inspection queue.")
+        except (OSError, SourceSelectionError, AmbiguousPanelError) as exc:
             self._dataset_load_failed(f"cannot load dataset: {exc}")
             return False
 
@@ -1921,9 +1933,11 @@ class MainWindow(QMainWindow):
                 if len(recipe_candidates) != 1:
                     raise ValueError("Production recipe is missing or ambiguous.")
                 if live_panel is None:
-                    signature, hashes = file_fingerprint(
-                        [Path(self.cfg.result_dir) / run.result_file, *run.pictures]
-                    )
+                    result_path = (Path(self.cfg.result_dir) / run.result_file).resolve()
+                    current = read_run(result_path, strict=True)
+                    signature, hashes = file_fingerprint([result_path, *run.pictures])
+                    if not (current.source_sha256 == run.source_sha256 == hashes[str(result_path)]):
+                        raise ValueError("Result changed since queue load. Reload the data source.")
                     live_panel = LivePanel(
                         run, panel_key(self.cfg.result_dir, run), signature, hashes
                     )
@@ -2674,7 +2688,7 @@ class MainWindow(QMainWindow):
             if chosen and Path(chosen).resolve() != root.resolve():
                 self._set_settings_path(chosen)
             return
-        except OSError as exc:
+        except (OSError, AmbiguousPanelError) as exc:
             QMessageBox.warning(self, "Path could not be read", str(exc))
             return
         self.auo_dataset = dataset
@@ -2710,9 +2724,11 @@ class MainWindow(QMainWindow):
         self.lbl_auo_recipe.setToolTip(dataset.recipe_name or "Recipe not found")
         self.lbl_auo_panels.setText(str(panel_count))
         self.lbl_auo_images.setText(str(image_count))
-        self.lbl_auo_cut_points.setText(
-            str(dataset.expected_cut_points) if dataset.expected_cut_points else "UNASSIGNED"
-        )
+        route_counts = dataset.expected_cut_points_by_route
+        cut_points = str(dataset.expected_cut_points or "UNASSIGNED")
+        if len(set(route_counts.values())) > 1:
+            cut_points = ", ".join(f"{key}: {count or '--'}" for key, count in route_counts.items())
+        self.lbl_auo_cut_points.setText(cut_points)
         format_text = dataset.format_summary or "NOT FOUND"
         disguised_count = sum(
             1
@@ -2731,7 +2747,8 @@ class MainWindow(QMainWindow):
             and panel_count
             and linked_images == image_count
             and product
-            and dataset.expected_cut_points
+            and route_counts
+            and all(route_counts.values())
         ):
             status = (
                 "READY FOR SOBEL TUNING\n"
@@ -2786,7 +2803,7 @@ class MainWindow(QMainWindow):
         self.lbl_trial_batch.setText(
             f"CURRENT BATCH: {panel_count} PANEL{'S' if panel_count != 1 else ''}  |  "
             f"{image_count} IMAGE{'S' if image_count != 1 else ''}  |  "
-            f"{dataset.expected_cut_points or '--'} CUT POINTS / PANEL  |  "
+            f"{cut_points} CUT POINTS / PANEL  |  "
             f"{dataset.recipe_name or 'RECIPE NOT FOUND'}"
         )
         self.btn_trial.setText(
@@ -3334,6 +3351,7 @@ class MainWindow(QMainWindow):
             raise ValueError("The matched recipe file is missing or ambiguous.")
         return {
             "product_id": panel.product_id,
+            "table": panel.table,
             "recipe_path": recipes[0],
             "cut_point": metadata.cut_point,
             "csv_sn": metadata.panel_sn,
@@ -3483,7 +3501,6 @@ class MainWindow(QMainWindow):
         )
         if directory:
             self._set_settings_path(directory)
-            self.settings_workflow.setCurrentIndex(0)
 
     def _load_current_image_parameters(self) -> None:
         record = self.sobel_records.get(self._sobel_record_key(self.settings_image_path), {})
@@ -4019,8 +4036,11 @@ class MainWindow(QMainWindow):
         if dataset is None or not product or not dataset.result_dir:
             self.lbl_trial_result.setText("SELECT A VALID AUO6000 DATA SOURCE")
             return False
-        if dataset.expected_cut_points <= 0 or any(
-            not image.result_file for image in dataset.images
+        route_counts = dataset.expected_cut_points_by_route
+        if (
+            not route_counts
+            or not all(route_counts.values())
+            or any(not image.result_file for image in dataset.images)
         ):
             self.lbl_trial_result.setText(
                 "IMAGE / PANEL ASSIGNMENT IS AMBIGUOUS; SETTINGS NOT SAVED"
@@ -4033,16 +4053,16 @@ class MainWindow(QMainWindow):
                 for day in available_days(dataset.result_dir)
                 for run in load_runs(dataset.result_dir, day)
             ]
+            if not source_runs or {run.key for run in source_runs} != route_counts.keys():
+                raise OSError("Result routes could not be verified. Select the data source again.")
             if self.trial_input_signature != self._trial_signature():
                 raise OSError("Test inputs changed while reading Result data.")
         except OSError as exc:
             self._invalidate_settings_trial()
             self.lbl_trial_result.setText(f"SETTINGS NOT SAVED: {exc}")
             return False
-        expected = dict(self.cfg.expected_images_by_route)
-        for run in source_runs:
-            expected[run.key] = dataset.expected_cut_points
-        route = source_runs[0].key if source_runs else product
+        expected = {**self.cfg.expected_images_by_route, **route_counts}
+        route = source_runs[0].key
         candidate = replace(
             self.cfg,
             picture_dir=dataset.picture_dir,

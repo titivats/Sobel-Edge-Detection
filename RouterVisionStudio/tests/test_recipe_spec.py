@@ -6,7 +6,6 @@ from unittest.mock import Mock, patch
 
 from router_vision.config import AppConfig
 from router_vision.recipe_spec_ui import RecipeSpecDialog, validated_limits
-
 from tests import test_settings_workflow as workflow
 
 

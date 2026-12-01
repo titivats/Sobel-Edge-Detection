@@ -107,11 +107,10 @@ class CaptureReferences:
             recipe_path=recipe,
             cut_point=index,
             csv_sn=run.sn,
+            table=run.table,
             manifest=manifest,
         )
         # load_manifest validates every source. Pin those sources for the final recheck too.
-        if run.table and review["context"]["table"] != run.table:
-            raise ValueError("Capture table differs from the inspected board.")
         record = next(r for r in manifest["images"] if r["name"] == Path(path).name)
         if record.get("result_file", run.result_file) != run.result_file:
             raise ValueError("Capture Result identity changed while loading.")

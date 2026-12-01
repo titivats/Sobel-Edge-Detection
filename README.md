@@ -69,7 +69,7 @@ From the repository root in Windows PowerShell, using Python 3.10 or newer:
 ```powershell
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-$env:AVTR_SETTINGS_PASSWORD = '<your local Settings password>'
+$env:AVTR_SETTINGS_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'Choose a Settings password' -AsSecureString)).Password
 .\RouterVisionStudio\run.bat
 ```
 
@@ -83,6 +83,7 @@ Do not copy `config.example.json` unchanged: its machine paths are examples.
 ## Image workflow
 
 1. **DATA SOURCE:** choose `SepData`, `Picture`, the corresponding `Sep.Net`, or their parent.
+   Selecting a source with images opens **2 SOBEL TUNING** automatically.
    Multiple exports require an explicit choice; a single ProductId and unambiguous panel assignments
    are required for the completed Settings workflow.
 2. **SOBEL TUNING:** review Original / Sobel, adjust parameters, and save images as GOOD or NG.

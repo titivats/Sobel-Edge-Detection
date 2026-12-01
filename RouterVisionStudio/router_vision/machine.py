@@ -26,6 +26,11 @@ from pathlib import Path
 PICTURE_STAMP = "%Y%m%d_%H%M%S"
 
 
+def route_key(product_id: str, table: str) -> str:
+    product, table = product_id.strip(), table.strip()
+    return f"{product}|{table}" if table else product
+
+
 @dataclass
 class Run:
     result_file: str
@@ -55,9 +60,7 @@ class Run:
         panel differently, so their edges sit in different places even for the
         same product.
         """
-        product = self.product_id.strip()
-        table = self.table.strip()
-        return f"{product}|{table}" if table else product
+        return route_key(self.product_id, self.table)
 
 
 def _parse_dt(text: str) -> datetime | None:
@@ -110,17 +113,27 @@ def available_days(result_dir: str | Path) -> list[str]:
     return sorted(days)
 
 
+class AmbiguousPanelError(ValueError):
+    """A Result file contains more than one panel row."""
+
+
+def panel_row(rows, path: Path):
+    panels = (row for row in rows if (row.get("SN") or "").strip())
+    row = next(panels, None)
+    if next(panels, None) is not None:
+        raise AmbiguousPanelError(f"Multiple SN rows in Result file: {path.name}")
+    return row
+
+
 def read_run(path: str | Path, *, strict: bool = False) -> Run | None:
     """Parse one Result file; production callers reject malformed panel metadata."""
     path = Path(path)
     raw = path.read_bytes()
-    rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
-    panels = [row for row in rows if (row.get("SN") or "").strip()]
-    if not panels:
+    row = panel_row(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))), path)
+    if row is None:
         if strict:
             raise ValueError(f"Result has no panel row: {path.name}")
         return None
-    row = panels[0]
     product = (row.get("ProductId") or "").strip()
     recipe = (row.get("Recipe_Name") or "").strip()
     if not product:
@@ -129,7 +142,7 @@ def read_run(path: str | Path, *, strict: bool = False) -> Run | None:
         return None
     raw_result = (row.get("Result") or "").strip().casefold()
     if strict:
-        if len(panels) != 1 or not recipe or raw_result not in {"true", "false"}:
+        if not recipe or raw_result not in {"true", "false"}:
             raise ValueError(f"Result panel identity / recipe / result is ambiguous: {path.name}")
         for field_name in ("OffsetX", "OffsetY", "RotateAngle", "BitDiameter", "CuttingTime"):
             value = row.get(field_name)

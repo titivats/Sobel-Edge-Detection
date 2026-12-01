@@ -23,7 +23,6 @@ from router_vision.training_edge import (
     saved_edge,
 )
 from router_vision.training_edge_ui import TrainingEdgeDialog
-
 from tests import test_settings_workflow as workflow_tests
 
 
@@ -161,6 +160,22 @@ class TrainingEdgeTests(unittest.TestCase):
         for change in ({"product_id": "WRONG"}, {"csv_sn": "WRONG"}, {"cut_point": 2}):
             with self.assertRaisesRegex(ValueError, "does not match"):
                 load_edge_review(self.manifest, self.path, **{**inputs, **change})
+
+    def test_review_checks_the_table_declared_in_the_panel_result(self):
+        result = Path(
+            self.window.settings_image_metadata[
+                self.window._sobel_record_key(self.path)
+            ].result_file
+        )
+        header, row = result.read_text().splitlines()
+        for table in ("RightTable", "LeftTable"):
+            result.write_text(f"{header},CutedTable\n{row},{table}\n")
+            self.window._set_settings_path(str(self.source))
+            if table == "RightTable":
+                with self.assertRaisesRegex(ValueError, "table"):
+                    self.review()
+            else:
+                self.assertEqual(self.review()["context"]["table"], table)
 
     def test_malformed_context_reports_missing_identity(self):
         self.data["images"][0]["reference_context"] = None

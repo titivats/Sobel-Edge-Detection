@@ -74,6 +74,16 @@ class SettingsWorkflowTests(unittest.TestCase):
         self.window.sobel_preview_timer.stop()
         self.window._sync_settings_controls()
 
+    def test_select_path_button_advances_to_sobel_only_with_images(self):
+        empty = self.root / "empty" / "Picture"
+        empty.mkdir(parents=True)
+        for directory, expected_tab in (("", 0), (str(empty), 0), (str(self.source), 1)):
+            with self.subTest(directory=directory):
+                self.window.settings_workflow.setCurrentIndex(0)
+                with patch.object(ui.QFileDialog, "getExistingDirectory", return_value=directory):
+                    self.window.btn_select_image.click()
+                self.assertEqual(self.window.settings_workflow.currentIndex(), expected_tab)
+
     def test_separate_program_path_prompts_for_data_and_cancel_preserves_trial(self):
         program = self.root / "separate" / "Sep.Net"
         program.mkdir(parents=True)
@@ -137,6 +147,60 @@ class SettingsWorkflowTests(unittest.TestCase):
         self.assertFalse(self.window.settings_trial_approved)
         self.assertEqual(asdict(self.window.cfg), previous)
         self.assertFalse(ui.CONFIG_PATH.exists())
+
+    def test_settings_store_independent_counts_for_left_and_right_tables(self):
+        for csv_file in (self.source / "Result").glob("_*.csv"):
+            header, panel = csv_file.read_text().splitlines()
+            table = "LeftTable" if panel.startswith("1,") else "RightTable"
+            csv_file.write_text(f"{header},CutedTable\n{panel},{table}\n")
+        (self.source / "Picture/20260903_120215.bmp").unlink()
+        self.window._set_settings_path(str(self.source))
+        self.approve_trial()
+        self.assertTrue(self.window._apply_settings())
+        self.assertEqual(
+            AppConfig.load(ui.CONFIG_PATH).expected_images_by_route,
+            {"PRODUCT-A|LeftTable": 2, "PRODUCT-A|RightTable": 1},
+        )
+        self.assertIn("RightTable: 1", self.window.lbl_auo_cut_points.text())
+
+    def test_tied_counts_within_a_route_do_not_replace_settings(self):
+        (self.source / "Picture/20260903_120215.bmp").unlink()
+        self.window._set_settings_path(str(self.source))
+        self.approve_trial()
+        self.assertFalse(self.window._apply_settings())
+        self.assertFalse(ui.CONFIG_PATH.exists())
+
+    def test_multiple_sn_rows_cannot_supply_settings_or_production_queue(self):
+        self.approve_trial()
+        result = self.source / "Result/_20260903_120030.csv"
+        with result.open("a") as stream:
+            stream.write("3,,PRODUCT-A.rcp,PRODUCT-A,False,20\n")
+        with patch.object(ui.QMessageBox, "warning") as warning:
+            self.window._set_settings_path(str(self.source))
+        self.assertIn(result.name, warning.call_args.args[-1])
+        self.assertFalse(self.window._apply_settings())
+        self.assertFalse(self.window._load_dataset())
+        self.assertEqual(self.window.queue, [])
+
+    def test_manual_button_holds_changed_result_until_queue_is_reloaded(self):
+        self.approve_trial()
+        self.assertTrue(self.window._apply_settings())
+        (self.source / "Recipe/PRODUCT-A.rcp").touch()
+        result = Path(self.window.queue[0].source_path)
+        result.write_text(result.read_text().replace("True", "False"))
+        self.window._acknowledge()
+        with patch.object(ui.InspectionWorker, "start") as start:
+            self.window.btn_next.click()
+            start.assert_not_called()
+            self.assertEqual(self.window.link.state, GateState.FAULT)
+            self.assertIn("Result changed", self.window.link.reason)
+            self.assertEqual(self.window.queue_index, 0)
+            self.assertIsNone(self.window.active_claim)
+            self.assertTrue(self.window._load_dataset())
+            self.window._acknowledge()
+            self.window.btn_next.click()
+            start.assert_called_once()
+            self.assertFalse(self.window.worker.target_run.passed)
 
     def test_added_result_after_selection_requires_reload_before_test(self):
         self.model()

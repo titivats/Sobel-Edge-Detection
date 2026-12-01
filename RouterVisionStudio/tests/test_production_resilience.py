@@ -20,7 +20,6 @@ from router_vision.machine import read_run
 from router_vision.machine_reference import sha256
 from router_vision.production import PanelDecision
 from router_vision.production_store import panel_key
-
 from tests import test_live_production as live
 
 
@@ -169,6 +168,15 @@ class ProductionResilienceTests(unittest.TestCase):
         with patch("router_vision.live_source.read_run", side_effect=changed_after_read):
             self.assertEqual(self.stable(source), [])
 
+    def test_historical_poll_waits_for_ambiguous_sn_rows_to_settle(self):
+        with self.fx.result_path.open("a") as stream:
+            stream.write("2,P.rcp,P,False,20\n")
+        source = LiveSource(self.fx.cfg, self.fx.store, clock=lambda: self.clock[0])
+        self.assertEqual(self.stable(source), [])
+        self.clock[0] = 34.0
+        with self.assertRaisesRegex(ValueError, "Multiple SN rows"):
+            source.poll("P", 2)
+
     def test_recorded_capture_cannot_point_at_another_result_directory(self):
         self.fx.recorded_captures()
         copied = self.fx.root / self.fx.result_path.name
@@ -230,7 +238,6 @@ class ProductionResilienceTests(unittest.TestCase):
 
     def test_source_changed_while_writing_evidence_is_recorded_as_fault(self):
         from router_vision.production_evidence import save_image
-
         from tests import test_settings_workflow as workflow
 
         window = self.window()

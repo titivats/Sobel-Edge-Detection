@@ -436,7 +436,6 @@ class LiveProductionTests(unittest.TestCase):
     def test_ui_live_auto_receives_new_boards_and_restores_history(self):
         from PySide6.QtTest import QTest
         from router_vision.model import CropBox, SobelConfig
-
         from tests import test_settings_workflow as workflow
 
         workflow.SettingsWorkflowTests.setUpClass()

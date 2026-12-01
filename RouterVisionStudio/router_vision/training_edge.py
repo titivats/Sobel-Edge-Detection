@@ -242,7 +242,15 @@ def context_key(context):
 
 
 def load_edge_review(
-    manifest_path, image_path, *, product_id, recipe_path, cut_point, csv_sn, manifest=None
+    manifest_path,
+    image_path,
+    *,
+    product_id,
+    recipe_path,
+    cut_point,
+    csv_sn,
+    table="",
+    manifest=None,
 ):
     """Bind the displayed tangents to this image, recipe version and program."""
     manifest = load_manifest(manifest_path) if manifest is None else manifest
@@ -254,6 +262,8 @@ def load_edge_review(
         context.get(name) in (None, "") for name in CONTEXT_FIELDS
     ):
         raise ValueError("Reference data needs product, recipe and cutting-program identity.")
+    if table and context["table"] != table:
+        raise ValueError("Capture table differs from the inspected board.")
     if (
         context["product_id"] != product_id
         or context["recipe_sha256"] != sha256(recipe_path)

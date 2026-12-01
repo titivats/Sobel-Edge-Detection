@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .auo6000 import IMAGE_EXTENSIONS, scan_auo6000_dataset
-from .machine import read_run
+from .machine import AmbiguousPanelError, read_run
 from .machine_reference import sha256
 from .production_measurement import CaptureReferences
 from .production_store import panel_key
@@ -139,9 +139,13 @@ class LiveSource:
         by_name = defaultdict(list)
         for path in paths:
             by_name[path.name].append(str(path))
-        assigned = (
-            self._historical_assignments(picture, result) if self.references is None else None
-        )
+        assigned = None
+        if self.references is None:
+            try:
+                assigned = self._historical_assignments(picture, result)
+            except AmbiguousPanelError:
+                # Let the stable Result reader below apply its normal settling interval.
+                pass
         ready, active_panels = [], set()
         for result_path in stable_results:
             try:
@@ -152,6 +156,8 @@ class LiveSource:
                     continue
                 raise ValueError(f"Invalid stable Result {result_path.name}: {exc}") from exc
             self.invalid_result_seen.pop(str(result_path), None)
+            if self.references is None and assigned is None:
+                continue
             if run.key != route:
                 continue
             key = panel_key(result, run)
