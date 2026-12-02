@@ -26,7 +26,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QEvent, QLocale, QLockFile, Qt, QTimer
+from PySide6.QtCore import QEvent, QLocale, QLockFile, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -132,7 +132,7 @@ from router_vision.workers import (
     VisionTrialWorker as VisionTrialWorker,
 )
 
-APP_DIR = Path(__file__).resolve().parent
+APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 CONFIG_PATH = APP_DIR / DEFAULT_CONFIG_NAME
 APP_NAME = "AVTR"
 APP_FULL_NAME = "Automatic Vision Tab Router"
@@ -2261,6 +2261,61 @@ class MainWindow(QMainWindow):
         self.cmb_day.setEnabled(True)
         self._refresh_gate()
 
+    def _authenticate_settings(self) -> bool:
+        if SETTINGS_PASSWORD:
+            password, accepted = QInputDialog.getText(
+                self, "Settings authentication", "Enter settings password:", QLineEdit.Password
+            )
+            if not accepted:
+                return False
+            if hmac.compare_digest(password.encode(), SETTINGS_PASSWORD.encode()):
+                return True
+            QMessageBox.warning(self, "Access denied", "Incorrect settings password.")
+            return False
+
+        folder = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
+        credential = folder / "settings-password.bin"
+        try:
+            try:
+                record = credential.read_bytes()
+            except FileNotFoundError:
+                password, accepted = QInputDialog.getText(
+                    self, "Set up Settings", "Create a settings password:", QLineEdit.Password
+                )
+                if not accepted:
+                    return False
+                if not password.strip():
+                    QMessageBox.warning(self, "Set up Settings", "Enter a non-empty password.")
+                    return False
+                confirm, accepted = QInputDialog.getText(
+                    self, "Set up Settings", "Confirm your settings password:", QLineEdit.Password
+                )
+                if not accepted:
+                    return False
+                if password != confirm:
+                    QMessageBox.warning(self, "Set up Settings", "The passwords do not match.")
+                    return False
+                salt = os.urandom(16)
+                digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
+                folder.mkdir(parents=True, exist_ok=True)
+                with credential.open("xb") as output:
+                    output.write(salt + digest)
+                return True
+            if len(record) != 48:
+                raise ValueError("The saved Settings credential is damaged.")
+            password, accepted = QInputDialog.getText(
+                self, "Settings authentication", "Enter settings password:", QLineEdit.Password
+            )
+            if not accepted:
+                return False
+            digest = hashlib.pbkdf2_hmac("sha256", password.encode(), record[:16], 600_000)
+            if hmac.compare_digest(record[16:], digest):
+                return True
+            QMessageBox.warning(self, "Access denied", "Incorrect settings password.")
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Settings unavailable", str(exc))
+        return False
+
     def _toggle_settings(self) -> None:
         if self.auto_running or self.worker is not None or self._settings_job_busy():
             return
@@ -2271,25 +2326,7 @@ class MainWindow(QMainWindow):
             self.btn_settings.setText("SETTING ▾")
             return
 
-        if not SETTINGS_PASSWORD:
-            QMessageBox.warning(
-                self,
-                "Settings unavailable",
-                "Settings access is not configured. Set the "
-                "AVTR_SETTINGS_PASSWORD environment variable and restart AVTR.",
-            )
-            return
-
-        password, accepted = QInputDialog.getText(
-            self,
-            "Settings authentication",
-            "Enter settings password:",
-            QLineEdit.Password,
-        )
-        if not accepted:
-            return
-        if not hmac.compare_digest(password.encode("utf-8"), SETTINGS_PASSWORD.encode("utf-8")):
-            QMessageBox.warning(self, "Access denied", "Incorrect settings password.")
+        if not self._authenticate_settings():
             return
 
         self._sync_settings_controls()

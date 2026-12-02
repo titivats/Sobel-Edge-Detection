@@ -69,12 +69,12 @@ From the repository root in Windows PowerShell, using Python 3.10 or newer:
 ```powershell
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-$env:AVTR_SETTINGS_PASSWORD = [System.Net.NetworkCredential]::new('', (Read-Host 'Choose a Settings password' -AsSecureString)).Password
 .\RouterVisionStudio\run.bat
 ```
 
-Set your own local Settings password before launching. Settings access is disabled if
-`AVTR_SETTINGS_PASSWORD` is absent. Do not commit passwords or local runtime configuration.
+Open **SETTING** to create and confirm a password on first use. AVTR stores the
+salted password hash in the current Windows user's local application data.
+If `AVTR_SETTINGS_PASSWORD` is set before launch, AVTR uses that password instead.
 The first model-training/inference run may need internet access to download the DINOv2 backbone.
 
 On a new checkout, choose a data source through **SETTING → 1 DATA SOURCE**.
