@@ -226,6 +226,22 @@ class LiveProductionTests(unittest.TestCase):
         self.assertEqual(result.status, "FAULT")
         self.assertIn("changed", evidence["measurements"][0]["reason"])
 
+    def test_two_cuts_must_observe_same_version_of_shared_reference(self):
+        shared = self.root / "shared.cfg"
+        review_cut = self.refs.review
+
+        def review(*args):
+            record = review_cut(*args)
+            shared.write_text(f"version for cut {args[-1]}")
+            record["source_hashes"][str(shared)] = sha256(shared)
+            return record
+
+        with patch.object(self.refs, "review", side_effect=review):
+            result, evidence = self.inspect()
+        self.assertEqual(result.status, "FAULT")
+        self.assertEqual(evidence["measurements"][0]["status"], "GOOD")
+        self.assertIn("changed", evidence["measurements"][1]["reason"])
+
     def test_history_write_failure_cannot_publish_pass(self):
         from tests import test_settings_workflow as workflow
 

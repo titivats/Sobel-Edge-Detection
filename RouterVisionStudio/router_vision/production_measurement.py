@@ -83,6 +83,8 @@ def inspect_with_spec(
                     review = references.review(path, run, recipe, index)
                     side = approved_side(state, review)
                     source_hashes = review["source_hashes"]
+                    if any(hashes.get(p, h) != h for p, h in source_hashes.items()):
+                        raise ValueError("Capture sources changed between inspection stages.")
                     if any(sha256(p) != h for p, h in source_hashes.items()):
                         raise ValueError("Capture sources changed before measurement.")
                     image = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)

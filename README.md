@@ -29,9 +29,7 @@ and training a DINOv2-based GOOD / NG classifier. The production UI is in Englis
 - Stable Sobel preview scale when navigating images or resizing the workspace.
 - Shared image labels and preparation settings between **2 SOBEL TUNING** and **3 TRAIN IMAGES**.
 - Training button: **START TRAIN THE MODEL**.
-- Settings-save button: **START TEST & SAVE SETTINGS**. This is the renamed save action;
-  first run **TEST ALL … IMAGES**, review the predictions, then save. Renaming does not
-  combine testing and saving or bypass the validation gates.
+- Run **TEST ALL … IMAGES**, review the predictions, then press **SAVE TESTED SETTINGS**.
 - **SELECT PCB EDGE A/B** is available on **2 SOBEL TUNING** for its selected image, with Original / Sobel views
   and A / B / NOT SURE choices stored separately from GOOD / NG labels.
 - Select A/B or click near a detected edge in the Sobel view to highlight that side
@@ -64,6 +62,27 @@ The conveyor adapter is simulation-only; no real PLC control is provided.
 
 ## Install and launch
 
+For the packaged Windows release, open `AVTR.exe` from the application folder.
+Keep `_internal` beside the executable when copying the release to another PC.
+This folder contains the libraries that AVTR loads directly at startup.
+
+For single-file distribution, copy `dist/portable/AVTR.exe` to a writable
+folder on the destination PC. This edition extracts its bundled libraries to a
+temporary folder at each launch. AVTR stores runtime files such as settings and
+inspection history beside the executable, just as in the folder-based release.
+
+To rebuild the folder from the repository root in a development environment with
+the application requirements and PyInstaller installed:
+
+```powershell
+$icon = (Resolve-Path RouterVisionStudio/assets/avtr.ico).Path
+.\venv\Scripts\python.exe -m PyInstaller --onedir --windowed --noupx --name AVTR --icon $icon --add-data "${icon}:assets" --distpath build/release --workpath build/work --specpath build RouterVisionStudio/production_app.py
+```
+
+The resulting application is `build/release/AVTR/AVTR.exe`.
+To build the single-file edition, use `--onefile` and a separate
+`--distpath build/portable` in the same command.
+
 From the repository root in Windows PowerShell, using Python 3.10 or newer:
 
 ```powershell
@@ -91,7 +110,7 @@ Do not copy `config.example.json` unchanged: its machine paths are examples.
    At least five eligible saved examples of each class are required to start.
    This minimum alone does not establish model quality.
 4. **TEST ALL … IMAGES:** test the matching model against the selected image set.
-5. **START TEST & SAVE SETTINGS:** save only after successful testing with unchanged inputs.
+5. **SAVE TESTED SETTINGS:** save only after successful testing with unchanged inputs.
 
 Checkpoints must match the ProductId and `sobel-magnitude-v1` preprocessing contract.
 Missing identity is rejected. The model quality gate requires validation accuracy of at least

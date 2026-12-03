@@ -376,7 +376,7 @@ class SettingsWorkflowTests(unittest.TestCase):
             [(path, "GOOD", 0.99) for path in self.window.settings_image_paths]
         )
         self.window._refresh_training_workflow_status()
-        self.assertIn("START TEST & SAVE SETTINGS", self.window.lbl_training_next_step.text())
+        self.assertIn("SAVE TESTED SETTINGS", self.window.lbl_training_next_step.text())
 
     def test_training_actions_are_disabled_during_inspection(self):
         self.window.auto_running = True

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import math
+from collections import Counter
 from pathlib import Path
 
-import cv2
-
-from .focus_zone import focus_zone_from_ratios
 from .image_file_discovery import find_images
 from .intrusion_measurement import measure_intrusion
 from .measurement_csv_writer import write_csv
@@ -128,13 +127,17 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     if args.mm_per_pixel is not None:
-        if args.mm_per_pixel <= 0:
-            raise ValueError("--mm-per-pixel must be greater than 0")
         mm_per_pixel = args.mm_per_pixel
     else:
-        if args.pixels_per_mm <= 0:
-            raise ValueError("--pixels-per-mm must be greater than 0")
+        if not math.isfinite(args.pixels_per_mm) or args.pixels_per_mm <= 0:
+            raise ValueError("--pixels-per-mm must be finite and greater than 0")
         mm_per_pixel = 1.0 / args.pixels_per_mm
+    if not math.isfinite(mm_per_pixel) or mm_per_pixel <= 0:
+        raise ValueError("Calibration in mm/pixel must be finite and greater than 0")
+    if not 0 < args.sobel_threshold_ratio <= 1:
+        raise ValueError("--sobel-threshold-ratio must be greater than 0 and at most 1")
+    if args.black_edge_search_radius < 0:
+        raise ValueError("--black-edge-search-radius must be non-negative")
 
     if not 0 <= args.black_threshold <= 255:
         raise ValueError("--black-threshold must be between 0 and 255")
@@ -145,21 +148,18 @@ def main() -> int:
     if not 0 <= args.focus_y_min_ratio < args.focus_y_max_ratio <= 1:
         raise ValueError("--focus-y-min-ratio must be less than --focus-y-max-ratio within 0..1")
 
-    images = find_images(args.input)
+    images = find_images(args.input, output_dir=args.output)
     if not images:
         raise FileNotFoundError(f"No supported images found in: {args.input}")
 
-    first_image = cv2.imread(str(images[0]), cv2.IMREAD_COLOR)
-    if first_image is None:
-        raise ValueError(f"Could not read image: {images[0]}")
-    focus_zone = focus_zone_from_ratios(
-        first_image.shape[:2],
+    focus_ratios = (
         args.focus_x_min_ratio,
         args.focus_x_max_ratio,
         args.focus_y_min_ratio,
         args.focus_y_max_ratio,
     )
 
+    stem_counts = Counter(image.stem.casefold() for image in images)
     measurements = [
         measure_intrusion(
             image_path=image_path,
@@ -173,7 +173,12 @@ def main() -> int:
             orientation=args.orientation,
             display_edge_thickness=args.display_edge_thickness,
             black_edge_search_radius=args.black_edge_search_radius,
-            focus_zone=focus_zone,
+            focus_ratios=focus_ratios,
+            output_group=(
+                image_path.relative_to(args.input)
+                if stem_counts[image_path.stem.casefold()] > 1
+                else None
+            ),
         )
         for image_path in images
     ]

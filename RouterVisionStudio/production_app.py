@@ -27,7 +27,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import QEvent, QLocale, QLockFile, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QFont, QImage, QPixmap
+from PySide6.QtGui import QFont, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -617,7 +617,7 @@ class MainWindow(QMainWindow):
         self.btn_trial = QPushButton("TEST VISION TRANSFORMER")
         self.btn_trial.setObjectName("testAction")
         self.btn_trial.clicked.connect(self._test_vision_transformer)
-        self.btn_apply_settings = QPushButton("SAVE SETTINGS")
+        self.btn_apply_settings = QPushButton("SAVE TESTED SETTINGS")
         self.btn_apply_settings.setObjectName("saveAction")
         self.btn_apply_settings.setEnabled(False)
         self.btn_apply_settings.clicked.connect(self._apply_settings)
@@ -1210,7 +1210,6 @@ class MainWindow(QMainWindow):
         training_advanced_layout.addWidget(self.spin_confidence)
         test_layout.addWidget(test_note)
         self.btn_trial.setText("4a  TEST MODEL")
-        self.btn_apply_settings.setText("START TEST && SAVE SETTINGS")
         test_layout.addWidget(self.btn_trial)
         test_layout.addWidget(self.btn_apply_settings)
 
@@ -2980,16 +2979,6 @@ class MainWindow(QMainWindow):
                 (self.cmb_training_image.currentIndex() + 1) % count
             )
 
-    def _next_unlabelled_image(self) -> None:
-        count = self.cmb_training_image.count()
-        current = self.cmb_training_image.currentIndex()
-        for offset in range(1, count + 1):
-            index = (current + offset) % count
-            path = str(self.cmb_training_image.itemData(index) or "")
-            if path and not self._training_label_for(path):
-                self.cmb_training_image.setCurrentIndex(index)
-                return
-
     def _next_training_image_to_review(self) -> None:
         count = self.cmb_training_image.count()
         current = self.cmb_training_image.currentIndex()
@@ -3129,9 +3118,7 @@ class MainWindow(QMainWindow):
             elif not self._settings_product_id():
                 next_step = "PRODUCT NOT IDENTIFIED — check the shared source in 1 DATA SOURCE, then prepare images in 2 SOBEL TUNING."
             elif self.settings_trial_approved:
-                next_step = (
-                    "TEST COMPLETE — review predictions, then press START TEST & SAVE SETTINGS."
-                )
+                next_step = "TEST COMPLETE — review predictions, then press SAVE TESTED SETTINGS."
             elif (
                 self.settings_classifier is not None and not self._settings_model_needs_retraining()
             ):
@@ -4474,6 +4461,7 @@ def main() -> int:
     QLocale.setDefault(QLocale(QLocale.English, QLocale.UnitedStates))
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "assets" / "avtr.ico")))
     app.setApplicationDisplayName(APP_NAME)
     app.setOrganizationName(APP_NAME)
     app.setStyle("Fusion")
@@ -4488,4 +4476,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    from multiprocessing import freeze_support
+
+    freeze_support()
     raise SystemExit(main())

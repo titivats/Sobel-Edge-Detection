@@ -26,6 +26,7 @@ def save_measurement_images(
     vertical: VerticalSlotMeasurement,
     horizontal: HorizontalSlotMeasurement,
     orientation: str,
+    output_group: Path | None = None,
 ) -> None:
     annotated = cv2.cvtColor(display_edge, cv2.COLOR_GRAY2BGR)
     draw_focus_zone(annotated, focus_zone)
@@ -35,14 +36,17 @@ def save_measurement_images(
     _draw_min_markers(annotated, vertical, horizontal)
     _draw_summary_text(annotated, orientation, vertical, horizontal)
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / "annotated").mkdir(parents=True, exist_ok=True)
-    (output_dir / "sobel_edges").mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(output_dir / "sobel_edges" / f"{image_stem}_sobel_edge.png"), display_edge)
-    cv2.imwrite(
-        str(output_dir / "annotated" / f"{image_stem}_sobel_intrusion.png"),
-        annotated,
-    )
+    for folder, suffix, pixels in (
+        ("sobel_edges", "sobel_edge", display_edge),
+        ("annotated", "sobel_intrusion", annotated),
+    ):
+        directory = output_dir / folder
+        if output_group is not None:
+            directory = directory / "by_source" / output_group
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{image_stem}_{suffix}.png"
+        if not cv2.imwrite(str(path), pixels):
+            raise OSError(f"Cannot write measurement image: {path}")
 
 
 def _highlight_selected_sobel_edges(

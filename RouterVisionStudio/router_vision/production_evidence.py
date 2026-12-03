@@ -13,7 +13,10 @@ from .machine_reference import sha256
 
 
 def verify_sources(evidence):
-    hashes = {**evidence.get("source_hashes", {}), **evidence.get("input_files", {})}
+    hashes = dict(evidence.get("source_hashes", {}))
+    for path, expected in evidence.get("input_files", {}).items():
+        if hashes.setdefault(path, expected) != expected:
+            raise ValueError(f"Production source changed before recording: {Path(path).name}")
     for path, expected in hashes.items():
         if sha256(path) != expected:
             raise ValueError(f"Production source changed before recording: {Path(path).name}")

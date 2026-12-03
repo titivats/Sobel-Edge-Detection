@@ -108,7 +108,7 @@ class AppConfig:
                             value = ""
                         setattr(cfg, key, value)
                 cfg.validate()
-            except (OSError, ValueError, TypeError) as exc:
+            except (OSError, ValueError, TypeError, OverflowError) as exc:
                 cfg = cls()
                 cfg.load_error = f"Invalid configuration: {exc}"
                 return cfg

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from .dark_background_mask import make_dark_mask
-from .focus_zone import apply_focus_zone_to_mask
+from .focus_zone import apply_focus_zone_to_mask, focus_zone_from_ratios
 from .measurement_data_models import (
     FocusZone,
     HorizontalSlotMeasurement,
@@ -40,9 +40,14 @@ def measure_intrusion(
     orientation: str,
     display_edge_thickness: int,
     black_edge_search_radius: int,
-    focus_zone: FocusZone,
+    focus_zone: FocusZone | None = None,
+    *,
+    focus_ratios: tuple[float, float, float, float] = (0.20, 0.85, 0.15, 0.85),
+    output_group: Path | None = None,
 ) -> IntrusionMeasurement:
     image = _read_image(image_path)
+    if focus_zone is None:
+        focus_zone = focus_zone_from_ratios(image.shape[:2], *focus_ratios)
 
     dark_mask = make_dark_mask(image, black_threshold)
     focused_dark_mask = apply_focus_zone_to_mask(dark_mask, focus_zone)
@@ -58,9 +63,10 @@ def measure_intrusion(
         detected_orientation,
     )
 
-    sobel_x_edges, sobel_y_edges, _sobel_all_edges = create_sobel_edge_masks(
+    sobel_x_edges, sobel_y_edges, _ = create_sobel_edge_masks(
         image,
         sobel_threshold_ratio,
+        include_combined=False,
     )
     vertical = _measure_vertical_slot(
         sobel_x_edges=sobel_x_edges,
@@ -95,6 +101,7 @@ def measure_intrusion(
     save_measurement_images(
         output_dir=output_dir,
         image_stem=image_path.stem,
+        output_group=output_group,
         display_edge=display_edge,
         focus_zone=focus_zone,
         vertical=vertical,

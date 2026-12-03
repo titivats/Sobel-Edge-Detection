@@ -145,7 +145,7 @@ class ModelPersistenceTests(unittest.TestCase):
             path.write_bytes(b"old model")
             sidecar.write_text("old metadata", encoding="utf-8")
 
-            with patch("router_vision.model.torch.save", side_effect=OSError("disk full")):
+            with patch("torch.save", side_effect=OSError("disk full")):
                 with self.assertRaisesRegex(OSError, "disk full"):
                     _classifier().save(path)
 

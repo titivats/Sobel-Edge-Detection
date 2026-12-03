@@ -23,8 +23,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import torch
-import torch.nn as nn
 
 from .guard import check_write_target
 from .images import read_image
@@ -315,6 +313,8 @@ def _checkpoint_parts(
     state = blob["head_state"]
     if not isinstance(state, Mapping) or set(state) != {"weight", "bias"}:
         raise ValueError("Model checkpoint head state schema is invalid.")
+    import torch
+
     weight, bias = state["weight"], state["bias"]
     if not isinstance(weight, torch.Tensor) or not isinstance(bias, torch.Tensor):
         raise ValueError("Model checkpoint head state must contain tensors.")
@@ -343,6 +343,8 @@ def _checkpoint_parts(
 
 
 def pick_device() -> str:
+    import torch
+
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
@@ -354,6 +356,8 @@ class FeatureExtractor:
             return
         if progress:
             progress(f"Loading {self.backbone} (first run downloads ~85 MB)...")
+        import torch
+
         model = torch.hub.load(DINOV2_REPOSITORY, self.backbone, trust_repo=True, verbose=False)
         model.eval().to(self.device)
         for p in model.parameters():
@@ -415,11 +419,12 @@ class FeatureExtractor:
         rgb = (rgb - IMAGENET_MEAN) / IMAGENET_STD
         return rgb.transpose(2, 0, 1)
 
-    @torch.no_grad()
     def embed(
         self, paths: list[str], crop: CropBox, batch: int = 16, progress=None, cancelled=None
     ) -> tuple[np.ndarray, list[int]]:
         """Return (embeddings, indices of paths that could be read)."""
+        import torch
+
         self.ensure_loaded(progress=lambda m: progress(0, len(paths), m) if progress else None)
         out: list[np.ndarray] = []
         kept: list[int] = []
@@ -430,7 +435,8 @@ class FeatureExtractor:
             if not buffer:
                 return
             x = torch.from_numpy(np.stack(buffer)).to(self.device)
-            feats = self._model(x).float().cpu().numpy()
+            with torch.no_grad():
+                feats = self._model(x).float().cpu().numpy()
             out.append(feats)
             kept.extend(buffer_idx)
             buffer.clear()
@@ -470,7 +476,7 @@ class CutClassifier:
         self.sobel = (sobel or SobelConfig()).validated()
         self.model_key = _model_key(model_key)
         self.classes: list[str] = []
-        self.head: nn.Linear | None = None
+        self.head = None
         self.device = pick_device()
         self.extractor = FeatureExtractor(backbone, self.device, self.sobel)
         self.report: TrainReport | None = None
@@ -494,6 +500,8 @@ class CutClassifier:
         same classes, same feature size - otherwise the weights would be
         meaningless and a fresh head is used.
         """
+        import torch
+
         counts = {
             label: sum(item_label == label for _, item_label in items) for label in MODEL_CLASSES
         }
@@ -542,7 +550,7 @@ class CutClassifier:
 
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(seed)
-            head = nn.Linear(feats.shape[1], len(names)).to(self.device)
+            head = torch.nn.Linear(feats.shape[1], len(names)).to(self.device)
         resumed = False
         if (
             resume_from is not None
@@ -562,7 +570,7 @@ class CutClassifier:
             .float()
             .to(self.device)
         )
-        loss_fn = nn.CrossEntropyLoss(weight=weights)
+        loss_fn = torch.nn.CrossEntropyLoss(weight=weights)
         opt = torch.optim.AdamW(head.parameters(), lr=1e-3, weight_decay=1e-2)
 
         for epoch in range(epochs):
@@ -612,8 +620,9 @@ class CutClassifier:
         return self.report
 
     # -- inference ---------------------------------------------------------
-    @torch.no_grad()
     def predict(self, paths: list[str], progress=None, cancelled=None) -> list[tuple[str, float]]:
+        import torch
+
         if self.head is None:
             raise RuntimeError("No trained model loaded.")
         feats, kept = self.extractor.embed(paths, self.crop, progress=progress, cancelled=cancelled)
@@ -621,7 +630,8 @@ class CutClassifier:
         if not kept:
             return results
         x = torch.nn.functional.normalize(torch.from_numpy(feats).float().to(self.device), dim=1)
-        probs = torch.softmax(self.head(x), dim=1).cpu().numpy()
+        with torch.no_grad():
+            probs = torch.softmax(self.head(x), dim=1).cpu().numpy()
         for slot, i in enumerate(kept):
             c = int(probs[slot].argmax())
             results[i] = (self.classes[c], float(probs[slot][c]))
@@ -637,6 +647,8 @@ class CutClassifier:
         protected: list[Path] | None = None,
         model_key: str | None = None,
     ) -> None:
+        import torch
+
         if self.head is None:
             raise RuntimeError("Nothing to save - train a model first.")
         path = Path(path)
@@ -687,13 +699,15 @@ class CutClassifier:
         path: Path,
         expected_model_key: str | None = None,
     ) -> "CutClassifier":
+        import torch
+
         blob = torch.load(path, map_location="cpu", weights_only=True)
         backbone, classes, crop, sobel, state, report, model_key = _checkpoint_parts(
             blob, expected_model_key
         )
         model = cls(backbone=backbone, crop=crop, sobel=sobel, model_key=model_key)
         model.classes = classes
-        head = nn.Linear(BACKBONES[model.backbone], len(model.classes))
+        head = torch.nn.Linear(BACKBONES[model.backbone], len(model.classes))
         head.load_state_dict(dict(state), strict=True)
         model.head = head.eval().to(model.device)
         model.report = report

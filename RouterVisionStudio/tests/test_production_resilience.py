@@ -19,6 +19,7 @@ from router_vision.live_source import LiveSource
 from router_vision.machine import read_run
 from router_vision.machine_reference import sha256
 from router_vision.production import PanelDecision
+from router_vision.production_evidence import verify_sources
 from router_vision.production_store import panel_key
 from tests import test_live_production as live
 
@@ -223,6 +224,16 @@ class ProductionResilienceTests(unittest.TestCase):
         self.assertFalse(window.link.signals.release)
         self.assertEqual(self.fx.store.recent()[0][0]["result"]["status"], "FAULT")
 
+    def test_conflicting_hashes_for_the_same_file_cannot_pass(self):
+        image = self.fx.run.pictures[0]
+        with self.assertRaisesRegex(ValueError, "source changed"):
+            verify_sources(
+                {
+                    "source_hashes": {image: "old hash"},
+                    "input_files": {image: sha256(image)},
+                }
+            )
+
     def test_source_changed_after_worker_before_recording_cannot_pass(self):
         window = self.window()
         image = Path(self.fx.run.pictures[0])
@@ -394,6 +405,7 @@ class ConfigurationResilienceTests(unittest.TestCase):
                 [],
                 None,
                 {"live_poll_seconds": "bad"},
+                {"live_poll_seconds": 10**400},
                 {"expected_images_by_route": []},
                 {"edge_limits_by_route": {"P": None}},
                 {"good_confidence_min": 0.1},

@@ -207,7 +207,7 @@ def _nearest_edge_in_window(
     nearby_edges = edge_positions[np.abs(edge_positions - target) <= radius]
     if nearby_edges.size:
         return int(nearby_edges[np.argmin(np.abs(nearby_edges - target))])
-    return int(edge_positions[np.argmin(np.abs(edge_positions - target))])
+    return None
 
 
 def _consecutive_runs(values: np.ndarray) -> list[tuple[int, int]]:
